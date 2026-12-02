@@ -1,0 +1,456 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Visual Audio Matrix Studio</title>
+<style>
+:root{--bg:#ece9f3;--panel:#fff;--ink:#1c1630;--mute:#6b6584;--line:#d9d4e6;--acc:#800096;--accink:#fff;--ok:#1d7a46;--warn:#9a5b00;--err:#b3261e;--wave:#800096}
+@media (prefers-color-scheme:dark){:root{--bg:#16111f;--panel:#201a2e;--ink:#efeaf8;--mute:#a69fba;--line:#3a3150;--acc:#d27be6;--accink:#1c1630;--ok:#6fd49a;--warn:#e8b45c;--err:#ff8c84;--wave:#d27be6}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 "Avenir Next","Segoe UI",system-ui,sans-serif}
+main{max-width:880px;margin:0 auto;padding:20px 16px 56px;display:grid;gap:16px}
+h1{font-size:1.5rem;margin:8px 0 0;letter-spacing:-.01em}
+h2{font-size:1.05rem;margin:0}
+p{margin:0}.sub,.hint{color:var(--mute);font-size:.86rem}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:grid;gap:12px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}
+label{display:grid;gap:4px;font-size:.8rem;color:var(--mute)}
+select,textarea,input[type=file]{font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:6px;padding:7px 9px;width:100%}
+textarea{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.78rem;resize:vertical}
+button,a.btn{font:inherit;font-weight:600;font-size:.88rem;border-radius:6px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px 13px;cursor:pointer;text-decoration:none}
+button.pri,a.btn.pri{background:var(--acc);border-color:var(--acc);color:var(--accink)}
+button.rec.on{background:var(--err);border-color:var(--err);color:#fff}
+button:disabled{opacity:.4;cursor:not-allowed}
+button:focus-visible,a:focus-visible,select:focus-visible,textarea:focus-visible,input:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+canvas{width:100%;display:block;border-radius:6px;background:#0d0a16}
+#wave,#dwave{height:84px}
+#view{image-rendering:pixelated;max-height:420px;width:auto;max-width:100%;margin:auto}
+.meta{font:.8rem ui-monospace,Menlo,Consolas,monospace;color:var(--mute);display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px}
+#banner{display:none;border:1px solid var(--line);border-left-width:4px;border-radius:8px;padding:10px 14px;background:var(--panel);font-size:.9rem;position:sticky;top:8px;z-index:5}
+#banner.show{display:block}#banner.ok{border-left-color:var(--ok)}#banner.warn{border-left-color:var(--warn)}#banner.err{border-left-color:var(--err)}#banner.info{border-left-color:var(--acc)}
+.hide{display:none!important}
+audio{width:100%}
+@media (prefers-reduced-motion:no-preference){button{transition:background .12s}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Visual Audio Matrix Studio</h1><p class="sub">Record or load 16-bit mono audio, turn it into a block-matrix image or a text packet, and decode it back to sound.</p></header>
+<div id="banner" role="status" aria-live="polite"></div>
+
+<section>
+ <h2>Source audio</h2>
+ <div class="grid">
+  <label>Sample rate (mic &amp; raw PCM)<select id="rate"><option>8000</option><option selected>16000</option><option>22050</option><option>24000</option><option>44100</option><option>48000</option></select></label>
+  <label>Upload WAV / PCM / any audio<input id="file" type="file" accept=".wav,.pcm,.raw,audio/*"></label>
+ </div>
+ <div class="row">
+  <button id="recBtn" class="rec pri" type="button">Record microphone</button>
+  <button id="toneA" type="button">Test: sweep + chord</button>
+  <button id="toneB" type="button">Test: melody</button>
+ </div>
+ <canvas id="wave" aria-label="Source waveform"></canvas>
+ <div class="meta"><span id="srcMeta">No audio loaded.</span><span id="srcDur"></span></div>
+</section>
+
+<section>
+ <h2>Matrix image</h2>
+ <div class="grid">
+  <label>Block size (px)<select id="block"><option>4</option><option>8</option><option selected>16</option><option>24</option></select></label>
+  <label>Samples averaged per block<select id="group"><option value="1" selected>1 (exact)</option><option value="2">2</option><option value="4">4</option><option value="8">8</option><option value="16">16</option><option value="32">32</option></select></label>
+ </div>
+ <div class="row">
+  <button id="encBtn" class="pri" type="button" disabled>Encode to matrix PNG</button>
+  <a id="dlPng" class="btn hide" download="visual_audio_matrix.png">Download PNG</a>
+ </div>
+ <div class="grid"><label>Or load a matrix image to decode (PNG, or a JPEG/screenshot for approximate rescue)<input id="imgFile" type="file" accept="image/*"></label></div>
+ <canvas id="view" width="2" height="2" aria-label="Matrix preview"></canvas>
+ <div class="row"><button id="decBtn" type="button" disabled>Decode shown matrix</button><span id="imgMeta" class="hint">No matrix yet.</span></div>
+</section>
+
+<section>
+ <h2>Text packet</h2>
+ <div class="grid">
+  <label>Bit depth<select id="bits"><option value="8" selected>8-bit (compact)</option><option value="16">16-bit (lossless)</option></select></label>
+  <label>Sample step<select id="step"><option>1</option><option>2</option><option selected>4</option><option>8</option><option>16</option></select></label>
+  <label>Delta filter<select id="delta"><option value="1" selected>On</option><option value="0">Off</option></select></label>
+ </div>
+ <textarea id="txt" rows="4" placeholder="VAU2-TXT:… packet appears here, or paste one to decode"></textarea>
+ <div class="row">
+  <button id="txtEnc" type="button" disabled>Encode source to text</button>
+  <button id="txtCopy" type="button">Copy</button>
+  <button id="txtDec" class="pri" type="button">Decode text</button>
+  <span id="txtLen" class="hint">0 chars</span>
+ </div>
+</section>
+
+<section>
+ <h2>Decoded audio</h2>
+ <canvas id="dwave" aria-label="Decoded waveform"></canvas>
+ <div class="meta"><span id="decMeta">Nothing decoded yet.</span></div>
+ <div class="row">
+  <button id="play" class="pri" type="button" disabled>Play</button>
+  <button id="stop" type="button" disabled>Stop</button>
+  <a id="dlWav" class="btn hide" download="decoded_audio.wav">Download WAV</a>
+  <button id="useAsSrc" type="button" disabled>Use as source</button>
+ </div>
+ <audio id="player" controls></audio>
+</section>
+</main>
+
+<!-- ===== Pure codec (no DOM) ===== -->
+<script id="codec">
+const c16=v=>v<-32768?-32768:v>32767?32767:Math.round(v);
+const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xedb88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+const crc32=b=>{let c=-1;for(let i=0;i<b.length;i++)c=CRC[(c^b[i])&255]^(c>>>8);return(~c)>>>0};
+const i16b=s=>new Uint8Array(s.buffer,s.byteOffset,s.byteLength);
+
+function parseWav(buf,fb){
+  const v=new DataView(buf);
+  if(buf.byteLength<12||v.getUint32(0)!==0x52494646||v.getUint32(8)!==0x57415645)return null;
+  let o=12,ch=1,rate=fb,bits=16,fmt=1,d=-1,n=0;
+  while(o+8<=buf.byteLength){
+    const id=v.getUint32(o),sz=v.getUint32(o+4,true),b=o+8;
+    if(id===0x666d7420){fmt=v.getUint16(b,true);ch=v.getUint16(b+2,true)||1;rate=v.getUint32(b+4,true);bits=v.getUint16(b+14,true)}
+    else if(id===0x64617461){d=b;n=Math.min(sz,buf.byteLength-b);break}
+    o=b+sz+(sz&1);
+  }
+  if(d<0)return null;
+  if(fmt!==1||bits!==16)throw new Error('only 16-bit PCM WAV is supported (got format '+fmt+', '+bits+'-bit)');
+  const fr=Math.floor(n/2/ch),out=new Int16Array(fr);
+  for(let f=0;f<fr;f++){let a=0;for(let c=0;c<ch;c++)a+=v.getInt16(d+(f*ch+c)*2,true);out[f]=c16(a/ch)}
+  return{s:out,rate};
+}
+function pcmToWav(s,rate){
+  const n=s.length*2,buf=new ArrayBuffer(44+n),v=new DataView(buf);
+  const tag=(o,t)=>{for(let i=0;i<4;i++)v.setUint8(o+i,t.charCodeAt(i))};
+  tag(0,'RIFF');v.setUint32(4,36+n,true);tag(8,'WAVE');tag(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);
+  v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);tag(36,'data');v.setUint32(40,n,true);
+  for(let i=0;i<s.length;i++)v.setInt16(44+i*2,s[i],true);
+  return new Blob([buf],{type:'audio/wav'});
+}
+function resample(s,from,to){
+  if(from===to||!s.length)return s;
+  const n=Math.floor(s.length*to/from),o=new Int16Array(n),k=from/to;
+  for(let i=0;i<n;i++){const p=i*k,j=p|0,f=p-j;o[i]=c16(s[j]*(1-f)+s[Math.min(j+1,s.length-1)]*f)}
+  return o;
+}
+function sweepChord(rate,dur=2){
+  const n=Math.floor(rate*dur),s=new Int16Array(n);
+  for(let i=0;i<n;i++){const t=i/rate,p=i/(n-1),env=Math.min(1,t/.05)*Math.min(1,(dur-t)/.08);
+    s[i]=c16(24000*env*(.55*Math.sin(6.2832*(180+620*p)*t)+.2*Math.sin(6.2832*261.63*t)+.15*Math.sin(6.2832*329.63*t)+.15*Math.sin(6.2832*392*t)))}
+  return s;
+}
+function melody(rate,dur=2){
+  const N=[261.63,329.63,392,523.25,392,329.63,293.66,440],n=Math.floor(rate*dur),s=new Int16Array(n),st=dur/N.length;
+  for(let i=0;i<n;i++){const t=i/rate,k=Math.min(N.length-1,Math.floor(t/st)),lt=t-k*st,f=N[k];
+    s[i]=c16(25000*Math.exp(-lt*6.5)*Math.min(1,lt/.01)*(.75*Math.sin(6.2832*f*t)+.25*Math.sin(12.5664*f*t)))}
+  return s;
+}
+
+/* ---- matrix layout: 1-cell light border, 3 finders (TL, TR, BL), payload fills the rest in raster order ---- */
+function cellKind(gx,gy,C,R){ // -1 payload, 0 light, 1 dark
+  if(gx===0||gy===0||gx===C-1||gy===R-1)return 0;
+  const ix=gx-1,iy=gy-1,iw=C-2,ih=R-2;
+  const f=(fx,fy)=>{const dx=ix-fx,dy=iy-fy;if(dx<0||dy<0||dx>6||dy>6)return -1;
+    if(dx===0||dx===6||dy===0||dy===6)return 1;if(dx===1||dx===5||dy===1||dy===5)return 0;return 1};
+  if(iw>=7&&ih>=7){let v=f(0,0);if(v>=0)return v;
+    if(iw>=9){v=f(iw-7,0);if(v>=0)return v}
+    if(ih>=9){v=f(0,ih-7);if(v>=0)return v}}
+  return -1;
+}
+function sampleToRgb(s){
+  const u=s+32768;let b=150;
+  if(s>0){const t=s/32767;b=Math.round(150*(1-t)+20*t)}else if(s<0){const t=-s/32768;b=Math.round(150*(1-t)+238*t)}
+  return[u>>8,u&255,b&255];
+}
+/* Returns {px,w,C,count,rate,block,group,seconds}. Auto-shrinks block so the canvas stays within browser limits. */
+function encodeMatrix(s,rate,block,group){
+  if(!s.length)throw new Error('no samples to encode');
+  const vs=[];
+  for(let i=0;i<s.length;i+=group){let a=0,n=0;for(let j=i;j<Math.min(s.length,i+group);j++){a+=s[j];n++}vs.push(c16(a/n))}
+  const vis=Int16Array.from(vs),vr=Math.max(200,Math.round(rate/group));
+  const hb=new Uint8Array(21),dv=new DataView(hb.buffer);
+  hb.set([86,65,85,50]);dv.setUint32(4,vr);dv.setUint32(8,vis.length);dv.setUint16(14,group);dv.setUint32(16,crc32(i16b(vis)));
+  const side=Math.max(18,Math.ceil(Math.sqrt((vis.length+7)*1.12))),C=side+2;
+  const maxB=Math.floor(Math.min(16000/C,Math.sqrt(1.4e8)/C));
+  if(maxB<2)throw new Error('too long for one image: raise "samples averaged per block" or use the text packet');
+  const B=Math.min(block,maxB),w=C*B;dv.setUint16(12,B);
+  const px=new Uint8ClampedArray(w*w*4),sil=sampleToRgb(0);let cur=0;
+  for(let gy=0;gy<C;gy++)for(let gx=0;gx<C;gx++){
+    const k=cellKind(gx,gy,C,C);let c;
+    if(k===1)c=[14,16,26];else if(k===0)c=[242,245,255];
+    else{const m=cur++;c=m<7?[hb[m*3],hb[m*3+1],hb[m*3+2]]:m-7<vis.length?sampleToRgb(vis[m-7]):sil}
+    for(let py=0;py<B;py++){let o=((gy*B+py)*w+gx*B)*4;for(let i=0;i<B;i++){px[o++]=c[0];px[o++]=c[1];px[o++]=c[2];px[o++]=255}}
+  }
+  return{px,w,C,count:vis.length,rate:vr,block:B,group,seconds:vis.length/vr};
+}
+
+/* ---- decoding: geometry comes from the top-left finder, so resized / re-exported images still line up ---- */
+function findGeo(px,w,h){
+  const dk=i=>px[i]<70&&px[i+1]<70&&px[i+2]<80;
+  let x0=-1,y0=-1;
+  out:for(let y=0;y<h;y++)for(let x=0;x<w;x++)if(dk((y*w+x)*4)){x0=x;y0=y;break out}
+  if(x0<0)return null;
+  const ry=Math.min(h-1,y0+1);let run=0;
+  while(x0+run<w&&dk((ry*w+x0+run)*4))run++;
+  const cell=run/7;
+  if(cell<2||cell>400)return null;
+  // exported images are C*block px wide: if a whole block size near the measured one divides the image, snap to it
+  for(const b of[Math.round(cell),Math.floor(cell),Math.ceil(cell)])
+    if(b>=2&&Math.abs(b-cell)<=.6&&Math.abs(x0-b)<=2&&w%b===0&&h%b===0)return{ox:0,oy:0,cell:b,C:w/b,R:h/b};
+  const ox=x0-cell,oy=y0-cell;
+  return{ox,oy,cell,C:Math.round((w-ox)/cell),R:Math.round((h-oy)/cell)};
+}
+function extractCells(px,w,h,g,st){ // st lets a tall image be read in strips: {P,n,yOff,gy0,gy1}
+  const{ox,oy,cell,C,R}=g;st=st||{P:new Uint8Array(C*R*3),n:0,yOff:0,gy0:0,gy1:R};
+  const out=st.P,m=cell*.25,span=Math.max(1,Math.floor(cell*.5));let n=st.n;
+  for(let gy=st.gy0;gy<st.gy1;gy++)for(let gx=0;gx<C;gx++){
+    if(cellKind(gx,gy,C,R)>=0)continue;
+    const sx=Math.round(ox+gx*cell+m),sy=Math.round(oy+gy*cell+m)-st.yOff;
+    let r=0,gg=0,b=0,c=0;
+    for(let y=sy;y<sy+span;y++){if(y<0||y>=h)continue;for(let x=sx;x<sx+span;x++){if(x<0||x>=w)continue;const p=(y*w+x)*4;r+=px[p];gg+=px[p+1];b+=px[p+2];c++}}
+    if(c){out[n*3]=Math.round(r/c);out[n*3+1]=Math.round(gg/c);out[n*3+2]=Math.round(b/c)}
+    n++;
+  }
+  st.n=n;return{P:out,n};
+}
+/* Reads VAU1 (8 header cells: 2 copies of magic/rate/count) and VAU2 (7 header cells with CRC32).
+   Exact images decode bit-for-bit. If the magic only matches approximately (JPEG, screenshot), falls back to
+   an approximate "rescue" decode that resolves R/G carry ambiguity by continuity. */
+function decodeCells(P,n,fbRate){
+  const near=(a,b,t)=>Math.abs(a-b)<=t;
+  const exact=P[0]===86&&P[1]===65&&P[2]===85&&(P[3]===49||P[3]===50);
+  const approx=near(P[0],86,45)&&near(P[1],65,45)&&near(P[2],85,45);
+  if(!exact&&!approx)throw new Error('no VAU1/VAU2 header found in this image');
+  const dv=new DataView(P.buffer,P.byteOffset,P.byteLength);
+  let ver=exact?P[3]-48:(near(P[12],86,45)&&near(P[13],65,45)&&near(P[14],85,45)?1:2);
+  const start=ver===1?8:7;
+  if(exact){
+    const rate=dv.getUint32(4),cnt=dv.getUint32(8);
+    if(rate<200||rate>384000||cnt<=0||cnt>2e7)throw new Error('header values look corrupt');
+    const take=Math.min(cnt,n-start),s=new Int16Array(take);
+    for(let i=0;i<take;i++)s[i]=((P[(start+i)*3]<<8)|P[(start+i)*3+1])-32768;
+    const crcOk=ver===2?(take===cnt&&crc32(i16b(s))===dv.getUint32(16)):null;
+    return{s,rate,ver,mode:'exact',crcOk,expected:cnt};
+  }
+  const hi=(P[6]<<8|P[7]);let rate=Math.round(hi/50)*50;
+  if(!(P[4]<40&&P[5]<40)||rate<800||rate>96000)rate=fbRate;
+  const total=n-start,s=new Int16Array(total);let prev=32768;
+  for(let i=0;i<total;i++){
+    const r=P[(start+i)*3],g=P[(start+i)*3+1];let best=0,bd=1e9;
+    for(let k=-1;k<=1;k++){const u=(r+k)*256+g;if(u<0||u>65535)continue;const d=Math.abs(u-prev);if(d<bd){bd=d;best=u}}
+    prev=best;s[i]=best-32768;
+  }
+  let end=total;while(end>0&&Math.abs(s[end-1])<400)end--;
+  return{s:s.subarray(0,Math.max(end,1)),rate,ver,mode:'rescued',crcOk:null,expected:null};
+}
+
+/* ---- text packets: VAU2-TXT:rate:count:bits:delta:mode:payload ---- */
+const b64e=b=>{let t='';for(let i=0;i<b.length;i+=16384)t+=String.fromCharCode.apply(null,b.subarray(i,i+16384));return btoa(t).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')};
+const b64d=t=>{t=t.replace(/[^A-Za-z0-9\-_]/g,'').replace(/-/g,'+').replace(/_/g,'/');t+='='.repeat((4-t.length%4)%4);const a=atob(t),o=new Uint8Array(a.length);for(let i=0;i<a.length;i++)o[i]=a.charCodeAt(i);return o};
+function rle(b){const o=[];for(let i=0;i<b.length;){const v=b[i];let r=1;while(i+r<b.length&&b[i+r]===v&&r<255)r++;if(r>=3||v===126){o.push(126,r,v);i+=r}else{o.push(v);i++}}return Uint8Array.from(o)}
+function unrle(b){const o=[];for(let i=0;i<b.length;){if(b[i]===126){if(i+2>=b.length)throw new Error('truncated run-length data');for(let k=0;k<b[i+1];k++)o.push(b[i+2]);i+=3}else o.push(b[i++])}return Uint8Array.from(o)}
+function buildPacket(s,rate,bits,step,delta){
+  const a=[];for(let i=0;i<s.length;i+=step)a.push(s[i]);
+  if(!a.length)throw new Error('no samples to encode');
+  let raw,p;
+  if(bits===8){raw=new Uint8Array(a.length);p=128;a.forEach((v,i)=>{const u=Math.max(0,Math.min(255,Math.round((v+32768)/65535*255)));raw[i]=delta?(u-p)&255:u;p=u})}
+  else{raw=new Uint8Array(a.length*2);const dv=new DataView(raw.buffer);p=0;a.forEach((v,i)=>{const d=delta?c16(v-p):v;dv.setInt16(i*2,d,true);p=delta?c16(p+d):v})}
+  const r=rle(raw),useR=r.length<raw.length;
+  return`VAU2-TXT:${Math.max(200,Math.round(rate/step))}:${a.length}:${bits}:${delta?1:0}:${useR?'rle':'raw'}:${b64e(useR?r:raw)}`;
+}
+function parsePacket(text){
+  const t=String(text||'').trim();
+  if(!t.startsWith('VAU2-TXT:'))throw new Error('packet must start with "VAU2-TXT:"');
+  const p=t.slice(9).split(':');
+  if(p.length<6)throw new Error('incomplete packet');
+  const rate=Math.max(200,Math.min(384000,parseInt(p[0],10)||16000)),cnt=parseInt(p[1],10)||0,bits=parseInt(p[2],10)===16?16:8,delta=parseInt(p[3],10)===1,mode=p[4].trim();
+  const w=b64d(p.slice(5).join(':'));
+  if(!w.length)throw new Error('packet payload is empty');
+  if(mode!=='rle'&&mode!=='raw')throw new Error('unknown packet mode "'+mode+'"');
+  const raw=mode==='rle'?unrle(w):w,max=bits===16?raw.length>>1:raw.length,n=cnt>0?Math.min(cnt,max):max;
+  if(n<=0)throw new Error('packet holds no samples');
+  const s=new Int16Array(n);let prev;
+  if(bits===8){prev=128;for(let i=0;i<n;i++){let u=raw[i];if(delta){u=(prev+u)&255;prev=u}s[i]=c16(u/255*65535-32768)}}
+  else{const dv=new DataView(raw.buffer,raw.byteOffset,raw.byteLength);prev=0;for(let i=0;i<n;i++){const v=dv.getInt16(i*2,true);if(delta){prev=c16(prev+v);s[i]=prev}else s[i]=v}}
+  return{s,rate,bits,delta,mode};
+}
+</script>
+
+<!-- ===== UI ===== -->
+<script id="ui">
+const $=i=>document.getElementById(i);
+const S={pcm:null,rate:16000,dec:null,decRate:16000,matrix:null,ctx:null,node:null,rec:null,wavUrl:null,pngUrl:null};
+
+function say(m,t='info'){const b=$('banner');b.textContent=m;b.className='show '+t}
+function wave(cv,s){
+  const dpr=devicePixelRatio||1,w=Math.max(120,cv.clientWidth),h=cv.clientHeight||84;
+  cv.width=w*dpr;cv.height=h*dpr;const x=cv.getContext('2d');x.setTransform(dpr,0,0,dpr,0,0);
+  x.fillStyle='#0d0a16';x.fillRect(0,0,w,h);x.strokeStyle='rgba(255,255,255,.14)';x.beginPath();x.moveTo(0,h/2);x.lineTo(w,h/2);x.stroke();
+  if(!s||!s.length)return;
+  x.strokeStyle=getComputedStyle(document.documentElement).getPropertyValue('--wave')||'#d27be6';x.lineWidth=1.4;x.beginPath();
+  const k=s.length/w;
+  for(let i=0;i<w;i++){let lo=0,hi=0;for(let j=Math.floor(i*k),e=Math.min(s.length,Math.floor((i+1)*k)||j+1);j<e;j++){const v=s[j];if(v<lo)lo=v;if(v>hi)hi=v}
+    x.moveTo(i+.5,h/2-hi/32768*(h/2-4));x.lineTo(i+.5,h/2-lo/32768*(h/2-4)-.5)}
+  x.stroke();
+}
+function refresh(){const ok=!!(S.pcm&&S.pcm.length);$('encBtn').disabled=!ok;$('txtEnc').disabled=!ok}
+function setSource(s,rate,label){
+  if(!s||!s.length){say('That audio has no samples.','warn');return}
+  S.pcm=s;S.rate=Math.round(rate);
+  $('srcMeta').textContent=`${label} · ${s.length.toLocaleString()} samples @ ${S.rate.toLocaleString()} Hz`;
+  $('srcDur').textContent=`${(s.length/S.rate).toFixed(2)} s`;
+  wave($('wave'),s);refresh();say(`Loaded ${label} (${(s.length/S.rate).toFixed(2)} s).`,'ok');
+}
+
+/* ---- microphone (AudioWorklet from a Blob, so this stays a single file) ---- */
+const WORKLET=`class R extends AudioWorkletProcessor{process(i){const c=i[0]&&i[0][0];if(c)this.port.postMessage(c.slice());return true}}registerProcessor('rec',R)`;
+async function recStart(){
+  try{
+    const ms=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    let ctx;try{ctx=new AudioContext({sampleRate:+$('rate').value})}catch{ctx=new AudioContext()}
+    const u=URL.createObjectURL(new Blob([WORKLET],{type:'text/javascript'}));
+    try{await ctx.audioWorklet.addModule(u)}finally{URL.revokeObjectURL(u)}
+    const src=ctx.createMediaStreamSource(ms),node=new AudioWorkletNode(ctx,'rec'),mute=ctx.createGain();mute.gain.value=0;
+    const R={ms,ctx,chunks:[],n:0};
+    node.port.onmessage=e=>{const f=e.data,o=new Int16Array(f.length);let pk=0;
+      for(let k=0;k<f.length;k++){const v=Math.max(-1,Math.min(1,f[k]));o[k]=v<0?v*32768:v*32767;pk=Math.max(pk,Math.abs(v))}
+      R.chunks.push(o);R.n+=o.length;
+      $('srcMeta').textContent=`Recording… ${(R.n/ctx.sampleRate).toFixed(1)} s · peak ${(pk*100).toFixed(0)}%`;};
+    src.connect(node);node.connect(mute);mute.connect(ctx.destination);
+    S.rec=R;$('recBtn').textContent='Stop recording';$('recBtn').classList.add('on');
+    say('Recording. Speak, then press Stop.','info');
+  }catch(e){S.rec=null;say('Microphone error: '+e.message,'err')}
+}
+async function recStop(){
+  const R=S.rec;S.rec=null;
+  $('recBtn').textContent='Record microphone';$('recBtn').classList.remove('on');
+  R.ms.getTracks().forEach(t=>t.stop());
+  const from=R.ctx.sampleRate;await R.ctx.close();
+  const all=new Int16Array(R.n);let o=0;for(const c of R.chunks){all.set(c,o);o+=c.length}
+  const to=+$('rate').value;
+  setSource(resample(all,from,to),to,from===to?'Microphone':`Microphone (resampled ${from}→${to} Hz)`);
+}
+$('recBtn').onclick=()=>S.rec?recStop():recStart();
+
+/* ---- loading ---- */
+$('toneA').onclick=()=>{const r=+$('rate').value;setSource(sweepChord(r),r,'2 s sweep + chord')};
+$('toneB').onclick=()=>{const r=+$('rate').value;setSource(melody(r),r,'2 s melody')};
+$('file').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const buf=await f.arrayBuffer(),fb=+$('rate').value,n=f.name.toLowerCase();let r=null;
+    if(n.endsWith('.wav'))r=parseWav(buf,fb);
+    if(!r&&/\.(pcm|raw)$/.test(n))r={s:new Int16Array(buf.slice(0,buf.byteLength&~1)),rate:fb};
+    if(!r){const x=new AudioContext({sampleRate:fb});try{const ab=await x.decodeAudioData(buf);r={s:Int16Array.from(ab.getChannelData(0),v=>c16(v*32767)),rate:ab.sampleRate}}finally{x.close()}}
+    setSource(r.s,r.rate,f.name);
+  }catch(err){say('Could not load audio: '+err.message,'err')}
+  e.target.value='';
+};
+
+/* ---- matrix encode / decode ---- */
+function showMatrix(src,w,h,blob,info){
+  const cv=$('view'),m=Math.min(1,1400/Math.max(w,h));cv.width=Math.round(w*m);cv.height=Math.round(h*m);
+  const x=cv.getContext('2d');x.imageSmoothingEnabled=false;x.drawImage(src,0,0,cv.width,cv.height);
+  S.matrix=blob;$('decBtn').disabled=false;$('imgMeta').textContent=info;
+  if(S.pngUrl)URL.revokeObjectURL(S.pngUrl);S.pngUrl=URL.createObjectURL(blob);
+  $('dlPng').href=S.pngUrl;$('dlPng').classList.remove('hide');
+}
+$('encBtn').onclick=()=>{
+  try{
+    const e=encodeMatrix(S.pcm,S.rate,+$('block').value,+$('group').value);
+    const cv=document.createElement('canvas');cv.width=cv.height=e.w;
+    cv.getContext('2d').putImageData(new ImageData(e.px,e.w,e.w),0,0);
+    cv.toBlob(b=>{
+      showMatrix(cv,e.w,e.w,b,`${e.w}×${e.w}px · ${e.C}×${e.C} cells · block ${e.block}px · ${e.count.toLocaleString()} samples @ ${e.rate} Hz`);
+      say(`Encoded ${e.seconds.toFixed(2)} s into a ${e.w}×${e.w}px matrix`+(e.block<+$('block').value?` (block shrunk to ${e.block}px to fit browser limits).`:'.'),'ok');
+    },'image/png');
+  }catch(err){say('Encode error: '+err.message,'err')}
+};
+async function imageToCells(blob){
+  let bmp;
+  try{bmp=await createImageBitmap(blob,{colorSpaceConversion:'none'})}catch{bmp=await createImageBitmap(blob)}
+  const w=bmp.width,h=bmp.height;
+  const grab=(sx,sy,sw,sh)=>{const c=document.createElement('canvas');c.width=sw;c.height=sh;const x=c.getContext('2d',{willReadFrequently:true});x.imageSmoothingEnabled=false;x.drawImage(bmp,sx,sy,sw,sh,0,0,sw,sh);return x.getImageData(0,0,sw,sh).data};
+  const cw=Math.min(w,1600),ch=Math.min(h,1600),g=findGeo(grab(0,0,cw,ch),cw,ch);
+  if(!g)throw new Error('could not find the corner finder pattern in this image');
+  // read full-resolution strips so even 8000x8000 images fit in memory
+  const st={P:new Uint8Array(g.C*g.R*3),n:0,yOff:0,gy0:0,gy1:0};
+  const rows=Math.max(1,Math.floor(24e6/(w*g.cell)));
+  for(let gy=0;gy<g.R;gy+=rows){
+    const y0=Math.max(0,Math.floor(g.oy+gy*g.cell)-1),y1=Math.min(h,Math.ceil(g.oy+Math.min(g.R,gy+rows)*g.cell)+1);
+    st.yOff=y0;st.gy0=gy;st.gy1=Math.min(g.R,gy+rows);
+    extractCells(grab(0,y0,w,y1-y0),w,y1-y0,g,st);
+  }
+  bmp.close();
+  return{P:st.P,n:st.n,w,h,g};
+}
+async function decodeBlob(blob,label){
+  try{
+    const r=await imageToCells(blob),d=decodeCells(r.P,r.n,+$('rate').value);
+    present(d.s,d.rate,`${label} · VAU${d.ver} ${d.mode}`);
+    if(d.mode==='exact'){
+      const msg=d.ver===2?(d.crcOk?'CRC32 verified: bit-exact.':'CRC32 MISMATCH or truncated image.'):'VAU1 image decoded (this format has no checksum).';
+      say(`Decoded ${d.s.length.toLocaleString()} samples @ ${d.rate} Hz. ${msg}`,d.ver===2&&!d.crcOk?'warn':'ok');
+    }else say(`Approximate rescue: the image was altered (JPEG, screenshot or resize), so the audio is recovered with some added hiss. Rate guessed as ${d.rate} Hz; change the rate selector if it sounds off.`,'warn');
+    return r;
+  }catch(err){say('Matrix decode error: '+err.message,'err')}
+}
+$('imgFile').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;
+  const r=await decodeBlob(f,f.name);
+  try{const b=await createImageBitmap(f);showMatrix(b,b.width,b.height,f,`${f.name} · ${b.width}×${b.height}px`)}catch{}
+  e.target.value='';
+};
+$('decBtn').onclick=()=>S.matrix&&decodeBlob(S.matrix,'Matrix');
+
+/* ---- text ---- */
+$('txtEnc').onclick=()=>{
+  try{const p=buildPacket(S.pcm,S.rate,+$('bits').value,+$('step').value,$('delta').value==='1');
+    $('txt').value=p;$('txtLen').textContent=p.length.toLocaleString()+' chars';say(`Encoded text packet (${p.length.toLocaleString()} chars).`,'ok')}
+  catch(err){say('Text encode error: '+err.message,'err')}
+};
+$('txt').oninput=()=>$('txtLen').textContent=$('txt').value.length.toLocaleString()+' chars';
+$('txtCopy').onclick=async()=>{
+  const t=$('txt').value;if(!t){say('Nothing to copy.','warn');return}
+  try{await navigator.clipboard.writeText(t)}catch{$('txt').select();document.execCommand('copy')}
+  say(`Copied ${t.length.toLocaleString()} characters.`,'ok');
+};
+$('txtDec').onclick=()=>{
+  try{const d=parsePacket($('txt').value);present(d.s,d.rate,`Text ${d.bits}-bit ${d.mode}${d.delta?'+delta':''}`);say(`Decoded ${(d.s.length/d.rate).toFixed(2)} s @ ${d.rate} Hz.`,'ok')}
+  catch(err){say('Text decode error: '+err.message,'err')}
+};
+
+/* ---- playback ---- */
+function stopPlay(){if(S.node){try{S.node.stop()}catch{}S.node=null}}
+function present(s,rate,label){
+  stopPlay();
+  S.dec=s;S.decRate=Math.max(200,Math.min(384000,Math.round(rate)));
+  $('decMeta').textContent=`${label} · ${s.length.toLocaleString()} samples @ ${S.decRate.toLocaleString()} Hz (${(s.length/S.decRate).toFixed(2)} s)`;
+  if(S.wavUrl)URL.revokeObjectURL(S.wavUrl);
+  S.wavUrl=URL.createObjectURL(pcmToWav(s,S.decRate));
+  $('dlWav').href=S.wavUrl;$('dlWav').classList.remove('hide');$('player').src=S.wavUrl;
+  for(const i of['play','stop','useAsSrc'])$(i).disabled=false;
+  wave($('dwave'),s);
+}
+$('play').onclick=async()=>{
+  stopPlay();
+  S.ctx=S.ctx||new(window.AudioContext||window.webkitAudioContext)();
+  if(S.ctx.state==='suspended')await S.ctx.resume();
+  const b=S.ctx.createBuffer(1,S.dec.length,S.decRate),ch=b.getChannelData(0);
+  for(let i=0;i<S.dec.length;i++)ch[i]=S.dec[i]/32768;
+  const n=S.ctx.createBufferSource();n.buffer=b;n.connect(S.ctx.destination);
+  n.onended=()=>{if(S.node===n)S.node=null};S.node=n;n.start();
+};
+$('stop').onclick=stopPlay;
+$('useAsSrc').onclick=()=>setSource(S.dec,S.decRate,'Decoded audio');
+addEventListener('resize',()=>{wave($('wave'),S.pcm);wave($('dwave'),S.dec)});
+
+setSource(sweepChord(16000),16000,'2 s sweep + chord (default)');
+wave($('dwave'),null);
+</script>
+</body>
+</html>
